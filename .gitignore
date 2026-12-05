@@ -1,0 +1,52 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node / React / Vite
+node_modules/
+dashboard/dist/
+dashboard/.vite/
+*.tsbuildinfo
+*.local
+
+# Environment & secrets
+.env
+.env.*.local
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Logs & temporary files
+*.log
+logs/
+tmp/
+
+
+# Python test and coverage
+.coverage
+htmlcov/
+.tox/
+.nox/
+
+# Environment files
+.env.*
+!.env.example
+
+# Database / local data
+*.sqlite
+*.sqlite3
+*.db
+
+# Build artifacts
+build/
+dist/
