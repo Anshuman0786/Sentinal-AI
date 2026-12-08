@@ -7,25 +7,12 @@ causing slow responses or upstream timeouts in checkout.
 """
 
 import argparse
-import json
 import time
-import urllib.error
-import urllib.request
 
-
-def post_json(url: str, payload: dict | None = None) -> tuple[int, str]:
-    data = json.dumps(payload or {}).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=data,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            return resp.status, resp.read().decode("utf-8")
-    except urllib.error.HTTPError as exc:
-        return exc.code, exc.read().decode("utf-8")
+if __package__:
+    from .http_client import post_json
+else:
+    from http_client import post_json
 
 
 def main() -> None:
@@ -38,7 +25,7 @@ def main() -> None:
     args = parser.parse_args()
 
     print(f"[1/3] Injecting {args.latency_ms}ms latency on db-service...")
-    status, body = post_json(f"{args.db_url}/fault/high-latency?latency_ms={args.latency_ms}")
+    status, body = post_json(f"{args.db_url}/fault/high-latency?latency_ms={args.latency_ms}", timeout=15)
     print(f"      -> {status}: {body}")
 
     print(f"[2/3] Sending {args.requests} checkout requests to observe tail latency...")
@@ -47,13 +34,14 @@ def main() -> None:
         code, resp = post_json(
             f"{args.checkout_url}/checkout",
             {"order_id": f"ord-lat-{i}", "amount": 24.00},
+            timeout=15,
         )
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         print(f"      Request {i}: HTTP {code} in {elapsed_ms:.1f}ms -> {resp}")
 
     if not args.no_reset:
         print("[3/3] Resetting db-service latency...")
-        status, body = post_json(f"{args.db_url}/fault/reset")
+        status, body = post_json(f"{args.db_url}/fault/reset", timeout=15)
         print(f"      -> {status}: {body}")
     else:
         print("[3/3] Leaving high latency active (--no-reset specified).")

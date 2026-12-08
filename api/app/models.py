@@ -115,3 +115,7 @@ class Feedback(Base):
 
     incident: Mapped["Incident"] = relationship(back_populates="feedback_items")
     user: Mapped["User"] = relationship(back_populates="feedback_items")
+
+    @property
+    def username(self) -> str | None:
+        return self.user.username if self.user else None

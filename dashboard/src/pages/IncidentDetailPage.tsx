@@ -1,6 +1,27 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Cpu,
+  FileText,
+  HelpCircle,
+  MessageSquare,
+  ShieldAlert,
+  XCircle,
+} from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import { getIncidentDetail, submitFeedback } from "../api/client";
+import { RootCauseConfidenceChart } from "../components/PixelCharts";
+import {
+  PixelAlertIcon,
+  PixelNodeIcon,
+  PixelTerminalIcon,
+} from "../components/PixelIcons";
+import { PixelLoader } from "../components/PixelLoader";
 import { useAuth } from "../context/AuthContext";
 import type { FeedbackVerdict, IncidentDetail } from "../types";
 
@@ -12,31 +33,38 @@ export function IncidentDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [selectedRootCauseId, setSelectedRootCauseId] = useState<string>("");
+  const [rootCauseSelection, setSelectedRootCauseId] = useState("");
+  const selectedRootCauseId = rootCauseSelection || incident?.root_causes[0]?.id || "";
   const [comment, setComment] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [feedbackNotice, setFeedbackNotice] = useState<string | null>(null);
-
-  const loadIncident = useCallback(async () => {
-    if (!id) return;
-    setLoading(true);
-    try {
-      const data = await getIncidentDetail(id);
-      setIncident(data);
-      if (data.root_causes.length > 0 && !selectedRootCauseId) {
-        setSelectedRootCauseId(data.root_causes[0].id);
-      }
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load incident");
-    } finally {
-      setLoading(false);
-    }
-  }, [id, selectedRootCauseId]);
+  const [copiedEvidenceId, setCopiedEvidenceId] = useState<string | null>(null);
 
   useEffect(() => {
-    loadIncident();
-  }, [loadIncident]);
+    if (!id) return;
+    let cancelled = false;
+    setLoading(true);
+    setSelectedRootCauseId("");
+
+    getIncidentDetail(id)
+      .then((data) => {
+        if (cancelled) return;
+        setIncident(data);
+        setError(null);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to load incident");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
 
   const canSubmitFeedback = user?.role === "admin" || user?.role === "engineer";
 
@@ -66,18 +94,32 @@ export function IncidentDetailPage() {
     }
   };
 
+  const handleCopySnippet = async (evId: string, snippet: string) => {
+    try {
+      await navigator.clipboard.writeText(snippet);
+      setCopiedEvidenceId(evId);
+      window.setTimeout(() => {
+        setCopiedEvidenceId((prev) => (prev === evId ? null : prev));
+      }, 1600);
+    } catch {
+      // Clipboard unavailable in restricted context; ignore silently
+    }
+  };
+
   if (loading) {
-    return <div className="card muted">Loading incident details...</div>;
+    return <PixelLoader label="LOADING INCIDENT DOSSIER..." />;
   }
 
   if (error || !incident) {
     return (
       <div className="stack">
         <Link to="/incidents" className="back-link">
-          &larr; Back to Incidents
+          <ArrowLeft size={15} aria-hidden="true" />
+          <span>Back to Incidents</span>
         </Link>
-        <div className="alert alert-error">
-          {error || "Incident not found"}
+        <div className="alert alert-error" role="alert">
+          <AlertTriangle size={16} className="alert-icon" aria-hidden="true" />
+          <span>{error || "Incident not found"}</span>
         </div>
       </div>
     );
@@ -85,14 +127,21 @@ export function IncidentDetailPage() {
 
   return (
     <div className="stack-lg">
-      <div>
+      <div className="detail-nav-row">
         <Link to="/incidents" className="back-link">
-          &larr; Back to Incidents
+          <ArrowLeft size={15} aria-hidden="true" />
+          <span>Back to Incidents</span>
         </Link>
+        <span className="detail-record-tag mono muted small">
+          RECORD // {incident.id}
+        </span>
       </div>
 
       {/* Incident Overview */}
-      <section className="card stack">
+      <section
+        id="overview"
+        className={`glass-card detail-overview incident-card--${incident.severity} stack`}
+      >
         <div className="incident-card-top">
           <div className="badges">
             <span className={`badge sev-${incident.severity}`}>
@@ -101,135 +150,239 @@ export function IncidentDetailPage() {
             <span className={`badge status-${incident.status}`}>
               {incident.status}
             </span>
-            <span className="mono muted small">{incident.id}</span>
+            <span className="incident-id mono">{incident.id}</span>
           </div>
-          <span className="muted small">
-            Started {new Date(incident.started_at).toLocaleString()}
-          </span>
+          <div className="detail-timestamps muted small mono">
+            <span className="timestamp-item">
+              <Clock size={12} aria-hidden="true" />
+              <span>Started {new Date(incident.started_at).toLocaleString()}</span>
+            </span>
+            {incident.resolved_at && (
+              <span className="timestamp-item timestamp-item--resolved">
+                <CheckCircle2 size={12} aria-hidden="true" />
+                <span>
+                  Resolved {new Date(incident.resolved_at).toLocaleString()}
+                </span>
+              </span>
+            )}
+          </div>
         </div>
 
-        <h1>{incident.title}</h1>
-        <p>{incident.summary}</p>
+        <h1 className="detail-title">{incident.title}</h1>
+        <p className="detail-summary">{incident.summary}</p>
 
         <div className="service-chips">
           {incident.affected_services.map((svc) => (
             <span key={svc} className="service-chip">
-              {svc}
+              <PixelNodeIcon size={11} />
+              <span>{svc}</span>
             </span>
           ))}
         </div>
       </section>
 
       {/* Ranked Root Causes & Evidence */}
-      <section className="stack">
-        <h2>Ranked Root Causes</h2>
-        {incident.root_causes.map((rc) => (
-          <div key={rc.id} className="card stack">
-            <div className="rc-header">
-              <div className="badges">
-                <span className="rank-pill">Rank #{rc.rank}</span>
-                <span className="service-chip">{rc.service}</span>
-                <span className="badge category-badge">{rc.category}</span>
-              </div>
-              <div className="confidence-wrap">
-                <span className="small muted">
-                  Confidence: <strong>{Math.round(rc.confidence * 100)}%</strong>
-                </span>
-                <div className="confidence-bar">
+      <section id="root-causes" className="stack">
+        <div className="section-heading-row">
+          <h2 className="section-heading">
+            <Cpu size={18} className="section-heading-icon" aria-hidden="true" />
+            <span>Ranked Root Causes</span>
+            <span className="count-pill mono">{incident.root_causes.length}</span>
+          </h2>
+          <span className="muted small mono">CONFIDENCE ORDERED</span>
+        </div>
+
+        <RootCauseConfidenceChart rootCauses={incident.root_causes} />
+
+        {incident.root_causes.map((rc) => {
+          const pct = Math.round(rc.confidence * 100);
+          const segmentsFilled = Math.max(1, Math.round(rc.confidence * 10));
+          const isPrimary = rc.rank === 1;
+
+          return (
+            <article
+              key={rc.id}
+              className={`glass-card rca-card ${isPrimary ? "rca-card--primary" : ""} stack`}
+            >
+              <div className="rc-header">
+                <div className="badges">
+                  <span
+                    className={`rank-pill ${isPrimary ? "rank-pill--primary" : ""}`}
+                  >
+                    Rank #{rc.rank}
+                  </span>
+                  <span className="service-chip">
+                    <PixelNodeIcon size={11} />
+                    <span>{rc.service}</span>
+                  </span>
+                  <span className="badge category-badge">{rc.category}</span>
+                </div>
+
+                <div className="confidence-wrap">
+                  <span className="small muted">
+                    Confidence:{" "}
+                    <strong className="confidence-value mono">{pct}%</strong>
+                  </span>
                   <div
-                    className="confidence-fill"
-                    style={{ width: `${Math.round(rc.confidence * 100)}%` }}
-                  />
-                </div>
-              </div>
-            </div>
-
-            <h3>{rc.title}</h3>
-            <p className="muted">{rc.description}</p>
-
-            <div className="stack-sm">
-              <div className="small muted strong-label">
-                Supporting Evidence ({rc.evidence.length})
-              </div>
-              {rc.evidence.map((ev) => (
-                <div key={ev.id} className="evidence-box">
-                  <div className="evidence-meta">
-                    <span className={`badge ev-${ev.type}`}>{ev.type}</span>
-                    <span className="service-chip">{ev.source_service}</span>
-                    <span className="small">{ev.summary}</span>
-                    <span className="muted small mono">
-                      {new Date(ev.timestamp).toLocaleTimeString()}
-                    </span>
+                    className="pixel-confidence-meter"
+                    role="progressbar"
+                    aria-valuenow={pct}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label={`Confidence ${pct}%`}
+                  >
+                    {Array.from({ length: 10 }).map((_, idx) => (
+                      <span
+                        key={idx}
+                        className={`pixel-conf-seg ${
+                          idx < segmentsFilled
+                            ? isPrimary
+                              ? "is-filled-purple"
+                              : "is-filled-blue"
+                            : ""
+                        }`}
+                      />
+                    ))}
                   </div>
-                  <pre className="evidence-snippet">{ev.snippet}</pre>
                 </div>
-              ))}
-            </div>
-          </div>
-        ))}
+              </div>
+
+              <h3 className="rca-title">{rc.title}</h3>
+              <p className="muted">{rc.description}</p>
+
+              <div className="stack-sm">
+                <div className="evidence-section-label">
+                  <PixelTerminalIcon size={13} />
+                  <span>Supporting Evidence ({rc.evidence.length})</span>
+                </div>
+
+                {rc.evidence.map((ev) => (
+                  <div key={ev.id} className="evidence-box">
+                    <div className="evidence-meta">
+                      <span className={`badge ev-${ev.type}`}>{ev.type}</span>
+                      <span className="service-chip">{ev.source_service}</span>
+                      <span className="small evidence-summary">{ev.summary}</span>
+                      <span className="evidence-right-meta">
+                        <span className="muted small mono">
+                          {new Date(ev.timestamp).toLocaleTimeString()}
+                        </span>
+                        <button
+                          type="button"
+                          className="copy-btn"
+                          onClick={() => handleCopySnippet(ev.id, ev.snippet)}
+                          title="Copy evidence snippet"
+                          aria-label="Copy evidence snippet"
+                        >
+                          {copiedEvidenceId === ev.id ? (
+                            <Check size={12} />
+                          ) : (
+                            <Copy size={12} />
+                          )}
+                        </button>
+                      </span>
+                    </div>
+                    <pre className="evidence-snippet">{ev.snippet}</pre>
+                  </div>
+                ))}
+              </div>
+            </article>
+          );
+        })}
       </section>
 
       {/* Evidence-Backed Report */}
       {incident.report && (
-        <section className="card stack">
-          <div className="rc-header">
-            <h2>Incident Report</h2>
-            <span className="mono muted small">
+        <section id="report" className="glass-card report-card stack">
+          <div className="rc-header report-header">
+            <h2 className="section-heading">
+              <FileText
+                size={18}
+                className="section-heading-icon"
+                aria-hidden="true"
+              />
+              <span>Incident Report</span>
+            </h2>
+            <span className="generator-badge mono small">
               Generated by {incident.report.generated_by}
             </span>
           </div>
 
-          <div>
-            <h3>Executive Summary</h3>
-            <p>{incident.report.summary}</p>
+          <div className="report-grid">
+            <div className="report-block">
+              <h3 className="report-subheading">Executive Summary</h3>
+              <p>{incident.report.summary}</p>
+            </div>
+
+            <div className="report-block report-block--impact">
+              <h3 className="report-subheading">
+                <PixelAlertIcon size={13} />
+                <span>Impact</span>
+              </h3>
+              <p className="muted">{incident.report.impact}</p>
+            </div>
           </div>
 
-          <div>
-            <h3>Impact</h3>
-            <p className="muted">{incident.report.impact}</p>
-          </div>
-
-          <div>
-            <h3>Timeline</h3>
+          <div className="report-section">
+            <h3 className="report-subheading">Timeline</h3>
             <ul className="timeline-list">
               {incident.report.timeline.map((item, idx) => (
-                <li key={idx}>
-                  <span className="mono muted small">
+                <li key={idx} className="timeline-item">
+                  <span className="timeline-node" aria-hidden="true" />
+                  <span className="timeline-time mono muted small">
                     {new Date(item.timestamp).toLocaleTimeString()}
                   </span>
                   {item.service && (
                     <span className="service-chip">{item.service}</span>
                   )}
-                  <span>{item.event}</span>
+                  <span className="timeline-event">{item.event}</span>
                 </li>
               ))}
             </ul>
           </div>
 
-          <div>
-            <h3>Recommended Actions</h3>
-            <ul className="action-list">
+          <div className="report-section">
+            <h3 className="report-subheading">Recommended Actions</h3>
+            <ol className="action-list">
               {incident.report.recommended_actions.map((action, idx) => (
-                <li key={idx}>{action}</li>
+                <li key={idx} className="action-item">
+                  <span className="action-step mono">
+                    {String(idx + 1).padStart(2, "0")}
+                  </span>
+                  <span>{action}</span>
+                </li>
               ))}
-            </ul>
+            </ol>
           </div>
         </section>
       )}
 
       {/* Human-in-the-loop Feedback */}
-      <section className="card stack">
-        <h2>Root-Cause Feedback</h2>
+      <section id="feedback" className="glass-card feedback-card stack">
+        <div className="rc-header">
+          <h2 className="section-heading">
+            <MessageSquare
+              size={18}
+              className="section-heading-icon"
+              aria-hidden="true"
+            />
+            <span>Root-Cause Feedback</span>
+          </h2>
+          <span className="muted small mono">HITL VERIFICATION</span>
+        </div>
+
         {!canSubmitFeedback ? (
-          <p className="muted">
-            You are signed in as <strong>{user?.role}</strong> (read-only). Sign
-            in as an <code>engineer</code> or <code>admin</code> to submit
-            feedback.
-          </p>
+          <div className="readonly-callout">
+            <ShieldAlert size={16} aria-hidden="true" />
+            <p className="muted">
+              You are signed in as <strong>{user?.role}</strong> (read-only). Sign
+              in as an <code>engineer</code> or <code>admin</code> to submit
+              feedback.
+            </p>
+          </div>
         ) : (
           <div className="stack">
             <label className="field">
-              <span>Target Root Cause</span>
+              <span className="field-label">Target Root Cause</span>
               <select
                 value={selectedRootCauseId}
                 onChange={(e) => setSelectedRootCauseId(e.target.value)}
@@ -243,7 +396,7 @@ export function IncidentDetailPage() {
             </label>
 
             <label className="field">
-              <span>Notes (optional)</span>
+              <span className="field-label">Notes (optional)</span>
               <textarea
                 rows={2}
                 placeholder="Add verification notes or alternative findings..."
@@ -259,7 +412,8 @@ export function IncidentDetailPage() {
                 disabled={submitting}
                 onClick={() => handleFeedback("correct")}
               >
-                Correct
+                <CheckCircle2 size={15} aria-hidden="true" />
+                <span>Correct</span>
               </button>
               <button
                 type="button"
@@ -267,7 +421,8 @@ export function IncidentDetailPage() {
                 disabled={submitting}
                 onClick={() => handleFeedback("incorrect")}
               >
-                Incorrect
+                <XCircle size={15} aria-hidden="true" />
+                <span>Incorrect</span>
               </button>
               <button
                 type="button"
@@ -275,31 +430,34 @@ export function IncidentDetailPage() {
                 disabled={submitting}
                 onClick={() => handleFeedback("uncertain")}
               >
-                Uncertain
+                <HelpCircle size={15} aria-hidden="true" />
+                <span>Uncertain</span>
               </button>
             </div>
 
             {feedbackNotice && (
-              <div className="alert alert-info">{feedbackNotice}</div>
+              <div className="alert alert-info" role="status">
+                {feedbackNotice}
+              </div>
             )}
           </div>
         )}
 
         {incident.feedback.length > 0 && (
-          <div className="stack-sm">
-            <div className="small muted strong-label">
-              Feedback History ({incident.feedback.length})
+          <div className="stack-sm feedback-history">
+            <div className="evidence-section-label">
+              <span>Feedback History ({incident.feedback.length})</span>
             </div>
             {incident.feedback.map((fb) => (
               <div key={fb.id} className="feedback-item">
                 <div className="badges">
                   <span className={`badge fb-${fb.verdict}`}>{fb.verdict}</span>
                   <strong>{fb.username || fb.user_id}</strong>
-                  <span className="muted small">
+                  <span className="muted small mono">
                     {new Date(fb.created_at).toLocaleString()}
                   </span>
                 </div>
-                {fb.comment && <p className="small">{fb.comment}</p>}
+                {fb.comment && <p className="small feedback-comment">{fb.comment}</p>}
               </div>
             ))}
           </div>

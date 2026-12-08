@@ -11,7 +11,7 @@ const API_BASE_URL =
 
 const TOKEN_STORAGE_KEY = "sentinel_token";
 
-export function getStoredToken(): string | null {
+function getStoredToken(): string | null {
   return localStorage.getItem(TOKEN_STORAGE_KEY);
 }
 
@@ -25,12 +25,11 @@ export function setStoredToken(token: string | null): void {
 
 async function apiFetch<T>(
   path: string,
-  options: RequestInit = {}
+  body?: object
 ): Promise<T> {
   const token = getStoredToken();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    ...(options.headers as Record<string, string> | undefined),
   };
 
   if (token) {
@@ -38,7 +37,7 @@ async function apiFetch<T>(
   }
 
   const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
+    ...(body && { method: "POST", body: JSON.stringify(body) }),
     headers,
   });
 
@@ -62,10 +61,7 @@ export async function loginRequest(
   username: string,
   password: string
 ): Promise<TokenResponse> {
-  return apiFetch<TokenResponse>("/auth/login", {
-    method: "POST",
-    body: JSON.stringify({ username, password }),
-  });
+  return apiFetch("/auth/login", { username, password });
 }
 
 export async function getIncidents(): Promise<IncidentSummary[]> {
@@ -82,8 +78,5 @@ export async function submitFeedback(payload: {
   verdict: FeedbackVerdict;
   comment?: string;
 }): Promise<FeedbackItem> {
-  return apiFetch<FeedbackItem>("/feedback", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  return apiFetch("/feedback", payload);
 }

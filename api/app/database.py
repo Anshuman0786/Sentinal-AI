@@ -19,8 +19,5 @@ class Base(DeclarativeBase):
 
 def get_db():
     """FastAPI dependency that yields a database session and closes it afterward."""
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         yield db
-    finally:
-        db.close()

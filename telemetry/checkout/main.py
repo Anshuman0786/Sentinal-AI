@@ -18,7 +18,7 @@ SERVICE_NAME = os.getenv("SERVICE_NAME", "checkout")
 PAYMENT_SERVICE_URL = os.getenv("PAYMENT_SERVICE_URL", "http://payment:8002")
 
 app = FastAPI(title="SentinelAI Demo - Checkout Service", version="0.1.0")
-tracer, meter, logger = setup_telemetry(app, SERVICE_NAME)
+tracer, meter, logger = setup_telemetry(app, SERVICE_NAME, instrument_httpx=True)
 
 checkout_counter = meter.create_counter(
     name="checkout_requests_total",

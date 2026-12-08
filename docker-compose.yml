@@ -187,7 +187,8 @@ services:
   # ===========================================================================
   db-service:
     build:
-      context: ./telemetry/db-service
+      context: ./telemetry
+      dockerfile: db-service/Dockerfile
     container_name: sentinel-db-service
     ports:
       - "8003:8003"
@@ -199,7 +200,8 @@ services:
 
   payment:
     build:
-      context: ./telemetry/payment
+      context: ./telemetry
+      dockerfile: payment/Dockerfile
     container_name: sentinel-payment
     ports:
       - "8002:8002"
@@ -213,7 +215,8 @@ services:
 
   checkout:
     build:
-      context: ./telemetry/checkout
+      context: ./telemetry
+      dockerfile: checkout/Dockerfile
     container_name: sentinel-checkout
     ports:
       - "8001:8001"

@@ -45,34 +45,7 @@ def get_incident(
             detail=f"Incident '{incident_id}' not found",
         )
 
-    feedback_list = [
-        FeedbackOut(
-            id=fb.id,
-            incident_id=fb.incident_id,
-            root_cause_id=fb.root_cause_id,
-            user_id=fb.user_id,
-            username=fb.user.username if fb.user else None,
-            verdict=fb.verdict,
-            comment=fb.comment,
-            created_at=fb.created_at,
-        )
-        for fb in incident.feedback_items
-    ]
-
-    return IncidentDetail(
-        id=incident.id,
-        title=incident.title,
-        summary=incident.summary,
-        severity=incident.severity,
-        status=incident.status,
-        affected_services=incident.affected_services,
-        started_at=incident.started_at,
-        resolved_at=incident.resolved_at,
-        created_at=incident.created_at,
-        root_causes=incident.root_causes,
-        report=incident.report,
-        feedback=feedback_list,
-    )
+    return IncidentDetail.model_validate(incident)
 
 
 @router.post("/feedback", response_model=FeedbackOut, status_code=status.HTTP_201_CREATED)
@@ -85,7 +58,7 @@ def submit_feedback(
     Record engineer/admin feedback (correct / incorrect / uncertain) on an incident's diagnosis.
     Viewers are read-only and receive HTTP 403.
     """
-    incident = db.query(Incident).filter(Incident.id == payload.incident_id).first()
+    incident = db.get(Incident, payload.incident_id)
     if incident is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -111,7 +84,7 @@ def submit_feedback(
         id=f"fb-{uuid.uuid4().hex[:8]}",
         incident_id=payload.incident_id,
         root_cause_id=payload.root_cause_id,
-        user_id=current_user.id,
+        user=current_user,
         verdict=payload.verdict,
         comment=payload.comment,
     )
@@ -119,13 +92,4 @@ def submit_feedback(
     db.commit()
     db.refresh(fb)
 
-    return FeedbackOut(
-        id=fb.id,
-        incident_id=fb.incident_id,
-        root_cause_id=fb.root_cause_id,
-        user_id=fb.user_id,
-        username=current_user.username,
-        verdict=fb.verdict,
-        comment=fb.comment,
-        created_at=fb.created_at,
-    )
+    return FeedbackOut.model_validate(fb)

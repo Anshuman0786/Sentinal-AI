@@ -20,11 +20,8 @@ from app.seed import seed_database
 async def lifespan(_app: FastAPI):
     """Create tables and seed demo data on startup."""
     Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
-    try:
+    with SessionLocal() as db:
         seed_database(db)
-    finally:
-        db.close()
     yield
 
 

@@ -7,25 +7,12 @@ sends checkout traffic to observe HTTP 500/502 errors, and optionally rolls back
 """
 
 import argparse
-import json
 import time
-import urllib.error
-import urllib.request
 
-
-def post_json(url: str, payload: dict | None = None) -> tuple[int, str]:
-    data = json.dumps(payload or {}).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=data,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            return resp.status, resp.read().decode("utf-8")
-    except urllib.error.HTTPError as exc:
-        return exc.code, exc.read().decode("utf-8")
+if __package__:
+    from .http_client import post_json
+else:
+    from http_client import post_json
 
 
 def main() -> None:

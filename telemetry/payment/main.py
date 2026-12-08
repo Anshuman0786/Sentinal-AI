@@ -17,7 +17,7 @@ SERVICE_NAME = os.getenv("SERVICE_NAME", "payment")
 DB_SERVICE_URL = os.getenv("DB_SERVICE_URL", "http://db-service:8003")
 
 app = FastAPI(title="SentinelAI Demo - Payment Service", version="0.1.0")
-tracer, meter, logger = setup_telemetry(app, SERVICE_NAME)
+tracer, meter, logger = setup_telemetry(app, SERVICE_NAME, instrument_httpx=True)
 
 payment_counter = meter.create_counter(
     name="payments_processed_total",

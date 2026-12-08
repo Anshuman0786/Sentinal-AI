@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 
 # --- Auth ---
@@ -111,4 +111,7 @@ class IncidentSummary(BaseModel):
 class IncidentDetail(IncidentSummary):
     root_causes: list[RootCauseOut] = Field(default_factory=list)
     report: ReportOut | None = None
-    feedback: list[FeedbackOut] = Field(default_factory=list)
+    feedback: list[FeedbackOut] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("feedback", "feedback_items"),
+    )
