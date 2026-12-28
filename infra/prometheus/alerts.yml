@@ -1,0 +1,37 @@
+groups:
+  - name: sentinel-platform
+    rules:
+      - alert: SentinelComponentDown
+        expr: up{job=~"sentinel-.*"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations: { summary: "{{ $labels.job }} is not being scraped" }
+      - alert: SentinelConsumerLagHigh
+        expr: sum(sentinel_consumer_lag_messages) > 5000
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "Telemetry writer is falling behind ({{ $value }} messages)" }
+      - alert: SentinelWriterFailing
+        expr: rate(sentinel_writer_failures_total[5m]) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "Telemetry batches are failing ({{ $labels.kind }})" }
+      - alert: SentinelDeadLetters
+        expr: increase(sentinel_writer_dlq_total[15m]) > 0
+        labels: { severity: warning }
+        annotations: { summary: "Messages were dead-lettered ({{ $labels.reason }})" }
+      - alert: SentinelIngestBackpressure
+        expr: rate(sentinel_ingest_rejected_total{reason="backpressure"}[5m]) > 0
+        for: 2m
+        labels: { severity: critical }
+        annotations: { summary: "Ingestion is rejecting requests because Kafka is not acknowledging" }
+      - alert: SentinelPipelineErrors
+        expr: rate(sentinel_pipeline_errors_total[10m]) > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "Pipeline stage {{ $labels.stage }} is failing" }
+      - alert: SentinelApiErrors
+        expr: sum(rate(sentinel_http_requests_total{component="api",status=~"5.."}[5m])) / sum(rate(sentinel_http_requests_total{component="api"}[5m])) > 0.05
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "More than 5% of API requests are failing" }

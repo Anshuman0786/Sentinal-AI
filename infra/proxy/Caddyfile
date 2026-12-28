@@ -1,0 +1,30 @@
+# Production reverse proxy: terminates TLS (automatic certificates) and routes
+#   https://{$APP_DOMAIN}      -> dashboard (which proxies /api to the API)
+#   https://{$INGEST_DOMAIN}   -> OTLP/HTTP ingestion; gRPC is served on the same host over HTTP/2
+# /metrics, /readyz and API docs are not exposed.
+{
+	email {$ACME_EMAIL}
+}
+
+{$APP_DOMAIN} {
+	encode zstd gzip
+	@internal path /metrics /readyz /api/docs /api/openapi.json
+	respond @internal 404
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	reverse_proxy dashboard:8080
+}
+
+{$INGEST_DOMAIN} {
+	@internal path /metrics /readyz
+	respond @internal 404
+	request_body {
+		max_size 17MB
+	}
+	@grpc header Content-Type application/grpc*
+	reverse_proxy @grpc h2c://ingest:4317
+	reverse_proxy ingest:4318
+	header -Server
+}

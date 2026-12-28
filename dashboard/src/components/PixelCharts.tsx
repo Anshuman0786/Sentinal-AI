@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { IncidentSummary, RootCause } from "../types";
+import type { Candidate, IncidentSummary } from "../types";
 import { PixelChartIcon } from "./PixelIcons";
 
 interface TooltipState {
@@ -15,7 +15,7 @@ const SEVERITIES: Array<{ key: IncidentSummary["severity"]; label: string }> = [
 ];
 
 /**
- * Pixel-styled telemetry charts computed strictly from real `/incidents` data.
+ * Pixel-styled charts computed strictly from the incidents passed in (the current list view).
  * Uses electric purple (total / active) and cyber blue (resolved / service impact) series.
  */
 export function IncidentTelemetryCharts({
@@ -258,17 +258,14 @@ export function IncidentTelemetryCharts({
 }
 
 /**
- * Pixel-styled confidence comparison chart for IncidentDetailPage.
- * Plots real `confidence` values from `incident.root_causes`.
+ * Pixel-styled comparison of root-cause ranking scores.
+ * Scores order candidates by supporting evidence; they are not probabilities,
+ * so the bars are labelled with the raw score instead of a percentage.
  */
-export function RootCauseConfidenceChart({
-  rootCauses,
-}: {
-  rootCauses: RootCause[];
-}) {
+export function RankingScoreChart({ candidates }: { candidates: Candidate[] }) {
   const [hovered, setHovered] = useState<TooltipState | null>(null);
 
-  if (rootCauses.length === 0) return null;
+  if (candidates.length === 0) return null;
 
   return (
     <div className="glass-card chart-card chart-card--compact">
@@ -276,34 +273,33 @@ export function RootCauseConfidenceChart({
         <div className="chart-title-group">
           <PixelChartIcon size={16} className="chart-icon" />
           <div>
-            <h3 className="chart-title">Hypothesis Confidence Profile</h3>
-            <p className="chart-subtitle">ML diagnosis ranking across candidate root causes</p>
+            <h3 className="chart-title">Candidate ranking</h3>
+            <p className="chart-subtitle">Ranking score per candidate service (0 to 1, not a probability)</p>
           </div>
         </div>
         <div className="chart-legend">
           <span className="legend-item">
             <span className="legend-swatch legend-swatch--purple" />
-            Primary (#1)
+            Leading candidate
           </span>
           <span className="legend-item">
             <span className="legend-swatch legend-swatch--blue" />
-            Secondary
+            Alternatives
           </span>
         </div>
       </div>
 
       <div className="rca-chart-list">
-        {rootCauses.map((rc) => {
-          const pct = Math.round(rc.confidence * 100);
-          const isPrimary = rc.rank === 1;
+        {candidates.map((c) => {
+          const isPrimary = c.rank === 1;
+          const used = Object.values(c.factors).filter((f) => f.available).length;
           const tip: TooltipState = {
-            label: `RANK #${rc.rank} · ${rc.service}`,
-            detail: `${pct}% confidence (${rc.category}, ${rc.evidence.length} evidence items)`,
+            label: `RANK #${c.rank} · ${c.service}`,
+            detail: `score ${c.score.toFixed(2)} from ${used} evidence factors (${c.category}${c.is_symptom ? ", likely a downstream symptom" : ""})`,
           };
-
           return (
             <button
-              key={rc.id}
+              key={c.id}
               type="button"
               className="rca-chart-row"
               onMouseEnter={() => setHovered(tip)}
@@ -313,23 +309,14 @@ export function RootCauseConfidenceChart({
               aria-label={`${tip.label}: ${tip.detail}`}
             >
               <span className="rca-chart-label">
-                <span className={`rank-pill ${isPrimary ? "rank-pill--primary" : ""}`}>
-                  #{rc.rank}
-                </span>
-                <span className="mono small">{rc.service}</span>
+                <span className={`rank-pill ${isPrimary ? "rank-pill--primary" : ""}`}>#{c.rank}</span>
+                <span className="mono small">{c.service}</span>
               </span>
-
               <span className="pixel-hbar-track pixel-hbar-track--tall" aria-hidden="true">
-                <span
-                  className={`pixel-hbar-fill ${
-                    isPrimary ? "pixel-hbar-fill--purple" : "pixel-hbar-fill--blue"
-                  }`}
-                  style={{ width: `${pct}%` }}
-                />
+                <span className={`pixel-hbar-fill ${isPrimary ? "pixel-hbar-fill--purple" : "pixel-hbar-fill--blue"}`} style={{ width: `${Math.round(c.score * 100)}%` }} />
                 <span className="pixel-hbar-segments" />
               </span>
-
-              <span className="rca-chart-pct mono">{pct}%</span>
+              <span className="rca-chart-pct mono">{c.score.toFixed(2)}</span>
             </button>
           );
         })}
@@ -342,7 +329,7 @@ export function RootCauseConfidenceChart({
             <span className="tooltip-detail">{hovered.detail}</span>
           </>
         ) : (
-          <span className="tooltip-hint">Hover or focus a hypothesis bar to inspect telemetry evidence count</span>
+          <span className="tooltip-hint">Hover or focus a bar to see what the score is based on</span>
         )}
       </div>
     </div>

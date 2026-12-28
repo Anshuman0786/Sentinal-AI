@@ -1,0 +1,76 @@
+# Production overlay.
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env up -d
+# Requires in .env: SENTINEL_ENV=production, SECRET_KEY, POSTGRES_PASSWORD, APP_DOMAIN,
+# INGEST_DOMAIN, ACME_EMAIL, SMTP_HOST/SMTP_PORT/SMTP_USERNAME/SMTP_PASSWORD (email stays queued without them), AGG_BUCKET_SECONDS=60, PUBLIC_APP_URL=https://$APP_DOMAIN,
+# PUBLIC_INGEST_URL=https://$INGEST_DOMAIN, PUBLIC_INGEST_GRPC=$INGEST_DOMAIN:443, CORS_ORIGINS=https://$APP_DOMAIN
+# Only the proxy publishes ports for the core services. Do not enable the demo, llm or monitoring
+# profiles on a production host without reviewing their (loopback-bound) ports.
+services:
+  proxy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?set APP_DOMAIN}
+      INGEST_DOMAIN: ${INGEST_DOMAIN:?set INGEST_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL}
+    volumes:
+      - ./infra/proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [dashboard, ingest]
+
+  postgres:
+    ports: !reset []
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    command: ["postgres", "-c", "shared_buffers=1GB", "-c", "max_connections=200"]
+    deploy: { resources: { limits: { memory: 4G } } }
+  redis:
+    ports: !reset []
+  kafka:
+    ports: !reset []
+  mailpit:
+    profiles: ["never"]
+  api:
+    ports: !reset []
+    environment:
+      SENTINEL_ENV: production
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
+      SMTP_HOST: ${SMTP_HOST:-}
+      AGG_BUCKET_SECONDS: ${AGG_BUCKET_SECONDS:-60}
+      ALLOW_FAULT_INJECTION: "false"
+  ingest:
+    ports: !reset []
+    environment:
+      SENTINEL_ENV: production
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
+      SMTP_HOST: ${SMTP_HOST:-}
+      ALLOW_FAULT_INJECTION: "false"
+  worker-telemetry:
+    environment:
+      SENTINEL_ENV: production
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
+      SMTP_HOST: ${SMTP_HOST:-}
+      ALLOW_FAULT_INJECTION: "false"
+  worker-pipeline:
+    environment:
+      SENTINEL_ENV: production
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
+      SMTP_HOST: ${SMTP_HOST:-}
+      AGG_BUCKET_SECONDS: ${AGG_BUCKET_SECONDS:-60}
+      ALLOW_FAULT_INJECTION: "false"
+  migrate:
+    environment:
+      SENTINEL_ENV: production
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
+      SMTP_HOST: ${SMTP_HOST:-}
+      ALLOW_FAULT_INJECTION: "false"
+  dashboard:
+    ports: !reset []
+
+volumes:
+  caddy_data:
+  caddy_config:

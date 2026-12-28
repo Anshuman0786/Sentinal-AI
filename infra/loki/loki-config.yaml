@@ -27,7 +27,7 @@ schema_config:
   configs:
     - from: 2024-01-01
       store: tsdb
-      object_schema: v13
+      object_store: filesystem
       schema: v13
       index:
         prefix: index_

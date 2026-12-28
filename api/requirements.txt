@@ -1,8 +1,34 @@
-fastapi==0.115.0
-uvicorn[standard]==0.30.6
-sqlalchemy==2.0.35
-psycopg2-binary==2.9.9
-pyjwt==2.9.0
-bcrypt==4.2.0
-pydantic==2.9.2
-python-multipart==0.0.12
+# Web / API
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+pydantic>=2.9,<3
+pydantic-settings>=2.5,<3
+email-validator>=2.2,<3
+
+# Persistence
+sqlalchemy>=2.0.35,<2.1
+psycopg[binary]>=3.2,<4
+alembic>=1.13,<2
+pgvector>=0.3,<1
+redis>=5.0,<7
+
+# Security
+argon2-cffi>=23.1
+
+# Streaming / telemetry
+confluent-kafka>=2.5,<3
+opentelemetry-proto>=1.27,<2
+protobuf>=5,<7
+grpcio>=1.66,<2
+
+# ML / retrieval
+numpy>=2.0,<3
+scikit-learn>=1.5,<2
+joblib>=1.4,<2
+fastembed>=0.4,<1
+
+# Integrations
+httpx>=0.27,<1
+anthropic>=0.40,<1
+prometheus-client>=0.21,<1
+cryptography>=43

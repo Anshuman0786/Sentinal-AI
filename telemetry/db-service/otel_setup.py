@@ -1,1 +1,0 @@
-../otel_setup.py

@@ -1,6 +1,7 @@
-"""
-Demo payment microservice.
-Validates payments, calls db-service to persist the ledger entry, and exposes fault toggles.
+"""Demo payment service: authorizes a payment and records it through db-service.
+
+Faults: CPU saturation, bad deployment, dependency failure and queue backlog,
+plus the common latency and error toggles.
 """
 
 import asyncio
@@ -8,32 +9,60 @@ import os
 import time
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import HTTPException, Query
+from opentelemetry import trace
 from pydantic import BaseModel
 
-from otel_setup import setup_telemetry
+from common import DemoService
 
-SERVICE_NAME = os.getenv("SERVICE_NAME", "payment")
-DB_SERVICE_URL = os.getenv("DB_SERVICE_URL", "http://db-service:8003")
+DB_SERVICE_URL = os.getenv("DB_SERVICE_URL", "http://db-service:8000")
+MAX_CPU_BURN_MS = 150
+BAD_VERSION = "1.4.0"
+# Backlog fault: the queue grows steadily and every request waits behind it.
+BACKLOG_GROWTH_PER_S = 4
+MAX_BACKLOG = 250
+WAIT_PER_QUEUED_ITEM_S = 0.008
 
-app = FastAPI(title="SentinelAI Demo - Payment Service", version="0.1.0")
-tracer, meter, logger = setup_telemetry(app, SERVICE_NAME, instrument_httpx=True)
-
-payment_counter = meter.create_counter(
-    name="payments_processed_total",
-    description="Total payment attempts by outcome",
+svc = DemoService(
+    "SentinelAI Demo - Payment Service",
+    "payment",
+    instrument_httpx=True,
+    cpu_burn_ms=0,
+    bad_deployment=False,
+    deployed_version=None,
+    dependency_failure=False,
+    backlog_started_at=None,
 )
-payment_latency_ms = meter.create_histogram(
-    name="payment_duration_ms",
-    description="Payment endpoint latency in milliseconds",
-)
+app = svc.app
+logger = svc.logger
 
-# Runtime fault toggles
-state = {
-    "bad_deployment": False,
-    "deployed_version": "v1.3.0",
-    "extra_latency_ms": 0,
-}
+in_flight = {"count": 0}
+# What a healthy release reads its conversion rate from; 1.4.0 "renamed" the key.
+PRICING_CONFIG = {"fx_rate": 1.0}
+
+
+def queue_depth() -> int:
+    """Requests being processed plus the injected backlog."""
+    started = svc.faults["backlog_started_at"]
+    backlog = 0
+    if started is not None:
+        backlog = min(MAX_BACKLOG, int((time.monotonic() - started) * BACKLOG_GROWTH_PER_S))
+    return in_flight["count"] + backlog
+
+
+svc.gauge("work_queue_depth", queue_depth, "Payments waiting to be processed")
+
+
+async def before_db_call(request: httpx.Request) -> None:
+    if svc.faults["dependency_failure"]:
+        raise httpx.ConnectError("All connection attempts failed", request=request)
+
+
+def burn_cpu(milliseconds: int) -> None:
+    """Spin for a bounded time, blocking the event loop like real CPU-bound work."""
+    deadline = time.perf_counter() + milliseconds / 1000.0
+    while time.perf_counter() < deadline:
+        pass
 
 
 class PaymentRequest(BaseModel):
@@ -41,92 +70,65 @@ class PaymentRequest(BaseModel):
     amount: float
 
 
-@app.get("/health")
-async def health():
-    return {
-        "status": "ok",
-        "service": SERVICE_NAME,
-        "version": state["deployed_version"],
-    }
-
-
 @app.post("/pay")
-async def process_payment(req: PaymentRequest):
-    """Authorize payment and persist transaction via db-service."""
-    start = time.perf_counter()
+async def process_payment(req: PaymentRequest) -> dict[str, str]:
+    """Authorize a payment and persist the ledger entry via db-service."""
+    version = svc.faults["deployed_version"] or svc.version
+    span = trace.get_current_span()
+    span.set_attribute("order.id", req.order_id)
+    span.set_attribute("service.version", version)
 
-    with tracer.start_as_current_span("payment.authorize") as span:
-        span.set_attribute("order.id", req.order_id)
-        span.set_attribute("payment.amount", req.amount)
-        span.set_attribute("service.version", state["deployed_version"])
-
-        if state["extra_latency_ms"] > 0:
-            await asyncio.sleep(state["extra_latency_ms"] / 1000.0)
-
-        # Simulate a buggy release (e.g., bad schema / missing env config after deploy)
-        if state["bad_deployment"]:
-            logger.error(
-                "DeploymentRegressionError in %s: KeyError 'currency_rate' for order_id=%s",
-                state["deployed_version"],
-                req.order_id,
-            )
-            payment_counter.add(1, {"status": "error", "reason": "bad_deployment"})
-            raise HTTPException(
-                status_code=500,
-                detail=f"Bad deployment {state['deployed_version']}: KeyError 'currency_rate'",
-            )
+    in_flight["count"] += 1
+    try:
+        await svc.apply_common_faults(req.order_id)
+        if svc.faults["backlog_started_at"] is not None:
+            await asyncio.sleep(queue_depth() * WAIT_PER_QUEUED_ITEM_S)
+        if svc.faults["cpu_burn_ms"] > 0:
+            burn_cpu(svc.faults["cpu_burn_ms"])
 
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                resp = await client.post(
-                    f"{DB_SERVICE_URL}/query",
-                    json={
-                        "operation": "insert_payment",
-                        "order_id": req.order_id,
-                        "amount": req.amount,
-                    },
-                )
-                resp.raise_for_status()
-        except httpx.HTTPError as exc:
-            logger.error("Upstream db-service failure for order_id=%s: %s", req.order_id, exc)
-            payment_counter.add(1, {"status": "error", "reason": "db_failure"})
-            raise HTTPException(status_code=502, detail=f"DB service error: {exc}") from exc
+            rate = PRICING_CONFIG["currency_rate" if svc.faults["bad_deployment"] else "fx_rate"]
+        except KeyError as exc:
+            span.record_exception(exc)
+            logger.error(
+                "KeyError: 'currency_rate' while pricing payment (version=%s, order_id=%s)",
+                version,
+                req.order_id,
+            )
+            raise HTTPException(status_code=500, detail="KeyError: 'currency_rate'") from exc
 
-        elapsed_ms = (time.perf_counter() - start) * 1000.0
-        payment_counter.add(1, {"status": "ok"})
-        payment_latency_ms.record(elapsed_ms)
-        logger.info("Payment authorized for order_id=%s (%.1f ms)", req.order_id, elapsed_ms)
-        return {
-            "status": "authorized",
-            "order_id": req.order_id,
-            "version": state["deployed_version"],
-            "duration_ms": round(elapsed_ms, 2),
-        }
-
-
-@app.post("/fault/bad-deployment")
-async def toggle_bad_deployment(enabled: bool = True, version: str = "v1.4.0-broken"):
-    state["bad_deployment"] = enabled
-    state["deployed_version"] = version if enabled else "v1.3.0"
-    logger.warning(
-        "Fault toggle: bad_deployment=%s deployed_version=%s",
-        enabled,
-        state["deployed_version"],
-    )
-    return {"fault": "bad_deployment", "enabled": enabled, "version": state["deployed_version"]}
+        await svc.call(
+            "db-service",
+            f"{DB_SERVICE_URL}/query",
+            {"operation": "insert_payment", "order_id": req.order_id},
+            before_send=before_db_call,
+        )
+        logger.info(
+            "Payment authorized for order_id=%s amount=%.2f (version=%s)",
+            req.order_id,
+            req.amount * rate,
+            version,
+        )
+        return {"status": "authorized", "order_id": req.order_id, "version": version}
+    finally:
+        in_flight["count"] -= 1
 
 
-@app.post("/fault/high-latency")
-async def toggle_high_latency(latency_ms: int = 2000):
-    state["extra_latency_ms"] = max(0, latency_ms)
-    logger.warning("Fault toggle: extra_latency_ms=%d", state["extra_latency_ms"])
-    return {"fault": "high_latency", "latency_ms": state["extra_latency_ms"]}
+@svc.fault("cpu-saturation")
+async def set_cpu_saturation(burn_ms: int = Query(120, ge=0, le=MAX_CPU_BURN_MS)) -> dict:
+    return svc.set_fault(cpu_burn_ms=burn_ms)
 
 
-@app.post("/fault/reset")
-async def reset_faults():
-    state["bad_deployment"] = False
-    state["deployed_version"] = "v1.3.0"
-    state["extra_latency_ms"] = 0
-    logger.info("All faults reset on %s", SERVICE_NAME)
-    return {"status": "reset", "service": SERVICE_NAME}
+@svc.fault("bad-deployment")
+async def set_bad_deployment(enabled: bool = True) -> dict:
+    return svc.set_fault(bad_deployment=enabled, deployed_version=BAD_VERSION if enabled else None)
+
+
+@svc.fault("dependency-failure")
+async def set_dependency_failure(enabled: bool = True) -> dict:
+    return svc.set_fault(dependency_failure=enabled)
+
+
+@svc.fault("queue-backlog")
+async def set_queue_backlog(enabled: bool = True) -> dict:
+    return svc.set_fault(backlog_started_at=time.monotonic() if enabled else None)

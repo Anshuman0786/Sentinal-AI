@@ -1,97 +1,72 @@
-"""
-Demo checkout microservice (entry point).
-Receives customer checkout requests, delegates payment to the payment service,
-and emits OpenTelemetry traces, metrics, and logs.
+"""Demo checkout service (entry point): takes payment, then reserves inventory.
+
+Faults: temporary network issues on outgoing calls, plus the common latency
+and error toggles.
 """
 
 import asyncio
 import os
-import time
+import random
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import Query
+from opentelemetry import trace
 from pydantic import BaseModel
 
-from otel_setup import setup_telemetry
+from common import DemoService
 
-SERVICE_NAME = os.getenv("SERVICE_NAME", "checkout")
-PAYMENT_SERVICE_URL = os.getenv("PAYMENT_SERVICE_URL", "http://payment:8002")
+PAYMENT_SERVICE_URL = os.getenv("PAYMENT_SERVICE_URL", "http://payment:8000")
+INVENTORY_SERVICE_URL = os.getenv("INVENTORY_SERVICE_URL", "http://inventory:8000")
 
-app = FastAPI(title="SentinelAI Demo - Checkout Service", version="0.1.0")
-tracer, meter, logger = setup_telemetry(app, SERVICE_NAME, instrument_httpx=True)
-
-checkout_counter = meter.create_counter(
-    name="checkout_requests_total",
-    description="Total checkout requests by status",
+svc = DemoService(
+    "SentinelAI Demo - Checkout Service", "checkout", instrument_httpx=True, network_issue_ratio=0.0
 )
-checkout_latency_ms = meter.create_histogram(
-    name="checkout_duration_ms",
-    description="End-to-end checkout request duration in milliseconds",
-)
+app = svc.app
+logger = svc.logger
 
-state = {"extra_latency_ms": 0}
+
+async def flaky_network(request: httpx.Request) -> None:
+    """Fail or delay a share of outgoing calls, like an unstable network path."""
+    if random.random() >= svc.faults["network_issue_ratio"]:
+        return
+    if random.random() < 0.5:
+        raise httpx.ConnectError("[Errno 104] Connection reset by peer", request=request)
+    await asyncio.sleep(random.uniform(0.3, 1.5))
 
 
 class CheckoutRequest(BaseModel):
     order_id: str
     amount: float
-
-
-@app.get("/health")
-async def health():
-    return {"status": "ok", "service": SERVICE_NAME}
+    sku: str = "sku-1001"
+    quantity: int = 1
 
 
 @app.post("/checkout")
-async def create_checkout(req: CheckoutRequest):
-    """Process an order checkout by calling the downstream payment service."""
-    start = time.perf_counter()
+async def create_checkout(req: CheckoutRequest) -> dict[str, str]:
+    """Process an order: charge it via payment, then reserve stock via inventory."""
+    span = trace.get_current_span()
+    span.set_attribute("order.id", req.order_id)
+    span.set_attribute("order.amount", req.amount)
 
-    with tracer.start_as_current_span("checkout.process_order") as span:
-        span.set_attribute("order.id", req.order_id)
-        span.set_attribute("order.amount", req.amount)
-
-        if state["extra_latency_ms"] > 0:
-            await asyncio.sleep(state["extra_latency_ms"] / 1000.0)
-
-        try:
-            async with httpx.AsyncClient(timeout=6.0) as client:
-                resp = await client.post(
-                    f"{PAYMENT_SERVICE_URL}/pay",
-                    json={"order_id": req.order_id, "amount": req.amount},
-                )
-                resp.raise_for_status()
-                payment_result = resp.json()
-        except httpx.TimeoutException as exc:
-            logger.error("Checkout timeout calling payment for order_id=%s: %s", req.order_id, exc)
-            checkout_counter.add(1, {"status": "timeout"})
-            raise HTTPException(status_code=504, detail="Payment service timed out") from exc
-        except httpx.HTTPError as exc:
-            logger.error("Checkout failed calling payment for order_id=%s: %s", req.order_id, exc)
-            checkout_counter.add(1, {"status": "error"})
-            raise HTTPException(status_code=502, detail=f"Payment service failed: {exc}") from exc
-
-        elapsed_ms = (time.perf_counter() - start) * 1000.0
-        checkout_counter.add(1, {"status": "ok"})
-        checkout_latency_ms.record(elapsed_ms)
-        logger.info("Checkout succeeded for order_id=%s (%.1f ms)", req.order_id, elapsed_ms)
-        return {
-            "status": "completed",
-            "order_id": req.order_id,
-            "payment": payment_result,
-            "duration_ms": round(elapsed_ms, 2),
-        }
+    await svc.apply_common_faults(req.order_id)
+    await svc.call(
+        "payment",
+        f"{PAYMENT_SERVICE_URL}/pay",
+        {"order_id": req.order_id, "amount": req.amount},
+        before_send=flaky_network,
+        timeout=6.0,
+    )
+    await svc.call(
+        "inventory",
+        f"{INVENTORY_SERVICE_URL}/reserve",
+        {"order_id": req.order_id, "sku": req.sku, "quantity": req.quantity},
+        before_send=flaky_network,
+        timeout=6.0,
+    )
+    logger.info("Checkout completed for order_id=%s", req.order_id)
+    return {"status": "completed", "order_id": req.order_id}
 
 
-@app.post("/fault/high-latency")
-async def toggle_high_latency(latency_ms: int = 2000):
-    state["extra_latency_ms"] = max(0, latency_ms)
-    logger.warning("Fault toggle: extra_latency_ms=%d", state["extra_latency_ms"])
-    return {"fault": "high_latency", "latency_ms": state["extra_latency_ms"]}
-
-
-@app.post("/fault/reset")
-async def reset_faults():
-    state["extra_latency_ms"] = 0
-    logger.info("All faults reset on %s", SERVICE_NAME)
-    return {"status": "reset", "service": SERVICE_NAME}
+@svc.fault("network-issues")
+async def set_network_issues(ratio: float = Query(0.4, ge=0.0, le=1.0)) -> dict:
+    return svc.set_fault(network_issue_ratio=ratio)

@@ -50,3 +50,14 @@ htmlcov/
 # Build artifacts
 build/
 dist/
+
+# Fault-injection ground-truth labels (local runs)
+telemetry/fault_injection/labels.jsonl
+
+# Local demo and operations artifacts
+.demo-credentials.json
+backups/
+api/var/
+eval/results-*/
+dashboard/test-results/
+dashboard/playwright-report/

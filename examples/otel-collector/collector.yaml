@@ -1,0 +1,73 @@
+# Forward telemetry from an existing OpenTelemetry Collector to SentinelAI.
+#
+# If you already run a Collector you do not need to touch your applications:
+# add the `otlphttp/sentinel` exporter below to your configuration and list it
+# in the pipelines you want to share. This file is a complete, minimal
+# configuration that you can also run as is.
+#
+# Environment variables read by this file:
+#   SENTINEL_INGEST_URL   base URL of the ingestion gateway, for example
+#                         http://localhost:4318. Do not add /v1/traces; the
+#                         exporter appends the signal path itself.
+#   SENTINEL_INGEST_KEY   an ingest key (snt_...). Each key belongs to one
+#                         project and environment. To report several
+#                         environments, define one exporter per key
+#                         (otlphttp/sentinel-prod, otlphttp/sentinel-staging)
+#                         and route to them from separate pipelines.
+
+receivers:
+  # Your applications send OTLP here. Keep the receivers you already have.
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  # First in every pipeline: applies back-pressure before the Collector runs
+  # out of memory.
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 20
+
+  # Last in every pipeline: fewer, larger requests.
+  batch:
+    timeout: 2s
+    send_batch_size: 512
+    send_batch_max_size: 1024
+
+exporters:
+  otlphttp/sentinel:
+    endpoint: ${env:SENTINEL_INGEST_URL}
+    headers:
+      x-sentinel-key: ${env:SENTINEL_INGEST_KEY}
+    compression: gzip
+    timeout: 10s
+    retry_on_failure:
+      enabled: true
+      initial_interval: 1s
+      max_interval: 30s
+      max_elapsed_time: 300s
+    sending_queue:
+      enabled: true
+      num_consumers: 4
+      queue_size: 1000
+
+service:
+  pipelines:
+    # Add otlphttp/sentinel next to the exporters you already use, e.g.
+    #   exporters: [otlphttp/sentinel, your-existing-exporter]
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/sentinel]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/sentinel]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/sentinel]

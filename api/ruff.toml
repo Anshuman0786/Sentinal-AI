@@ -1,0 +1,19 @@
+line-length = 180
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "I", "B", "UP", "S", "BLE"]
+ignore = [
+  "E501",   # long SQL and schema lines are kept on one line for readability
+  "B008",   # FastAPI dependency defaults
+  "S101",   # asserts in tests
+  "S608",   # SQL built from constant table/column names only; all values are bound parameters
+  "S104",   # services bind 0.0.0.0 inside containers
+  "S311",   # the simulator uses a seeded non-cryptographic RNG on purpose
+  "S301",   # joblib model artifacts are written and read only by our own workers
+  "UP042",
+]
+
+[lint.per-file-ignores]
+"tests/*" = ["S", "B", "BLE"]
+"alembic/*" = ["E", "F", "I", "UP"]

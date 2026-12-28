@@ -1,3 +1,17 @@
+# OpenTelemetry Collector -> SentinelAI.
+#
+# Used by the bundled demo (`docker compose --profile demo up`) and written as
+# the reference for anyone who already runs their own Collector: applications
+# send OTLP to the Collector, and the Collector forwards traces, metrics and
+# logs to SentinelAI's ingestion gateway over OTLP/HTTP.
+#
+# Required environment:
+#   SENTINEL_INGEST_URL   base URL of the gateway, e.g. http://localhost:4318
+#                         (no /v1/... suffix; the exporter appends it)
+#   SENTINEL_INGEST_KEY   an ingest key (snt_...). A key is bound to exactly
+#                         one project and environment, so run one exporter per
+#                         environment you want to report.
+
 receivers:
   otlp:
     protocols:
@@ -7,38 +21,50 @@ receivers:
         endpoint: 0.0.0.0:4318
 
 processors:
+  # Must be first in every pipeline: refuses data before the Collector runs
+  # out of memory, so senders back off instead of the process being killed.
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 20
+
+  # Fewer, larger requests. Keep it last so everything upstream is batched.
   batch:
     timeout: 2s
     send_batch_size: 512
+    send_batch_max_size: 1024
 
 exporters:
-  # Exposes OTLP metrics in Prometheus scrape format
-  prometheus:
-    endpoint: 0.0.0.0:8889
-    resource_to_telemetry_conversion:
+  otlphttp/sentinel:
+    endpoint: ${env:SENTINEL_INGEST_URL}
+    headers:
+      x-sentinel-key: ${env:SENTINEL_INGEST_KEY}
+    compression: gzip
+    timeout: 10s
+    # Retry transient failures (network errors, 429, 502-504) with backoff,
+    # then drop the batch rather than buffer forever.
+    retry_on_failure:
       enabled: true
-
-  # Sends OTLP logs natively to Loki 3.x (/otlp/v1/logs)
-  otlphttp/loki:
-    endpoint: http://loki:3100/otlp
-    tls:
-      insecure: true
-
-  # Logs trace summaries to stdout for easy inspection during development
-  debug:
-    verbosity: basic
+      initial_interval: 1s
+      max_interval: 30s
+      max_elapsed_time: 300s
+    # Bounded in-memory buffer that absorbs short gateway outages.
+    sending_queue:
+      enabled: true
+      num_consumers: 4
+      queue_size: 1000
 
 service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [batch]
-      exporters: [debug]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/sentinel]
     metrics:
       receivers: [otlp]
-      processors: [batch]
-      exporters: [prometheus]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/sentinel]
     logs:
       receivers: [otlp]
-      processors: [batch]
-      exporters: [otlphttp/loki, debug]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/sentinel]

@@ -1,0 +1,121 @@
+{
+  "generated_at": "2026-12-28T15:27:39.130240+00:00",
+  "hardware": {
+    "machine": "x86_64",
+    "system": "Linux-7.3.6-arch1-2-x86_64-with-glibc2.44",
+    "cpus": 16
+  },
+  "workload": {
+    "services": 4,
+    "spans_per_trace": 4,
+    "traces_per_request": 8,
+    "note": "Synthetic OTLP traffic from one client process on the same machine as the stack; one gateway, one writer, one pipeline worker."
+  },
+  "ingest": {
+    "target_events_per_s": 1000,
+    "duration_s": 45.0,
+    "accepted_events": 45024,
+    "accepted_events_per_s": 1000.1,
+    "requests": 2814,
+    "status_counts": {
+      "200": 2814
+    },
+    "gateway_latency_ms": {
+      "p50": 13.21,
+      "p95": 13.9,
+      "p99": 14.31
+    },
+    "items_per_request_round": 48
+  },
+  "storage": {
+    "rows_stored": {
+      "spans": 30016,
+      "logs": 7504,
+      "metric_points": 7504
+    },
+    "rows_stored_total": 45024,
+    "rows_expected": 45024,
+    "all_stored": true,
+    "seconds_to_drain_after_last_send": 12.1,
+    "end_to_end_events_per_s": 788.5,
+    "table_growth_bytes": 29933568,
+    "bytes_per_event": 664.8
+  },
+  "containers_mid_run": [
+    {
+      "container": "sentinelai-worker-telemetry-1",
+      "cpu": "6.22%",
+      "memory": "87.53MiB / 512MiB"
+    },
+    {
+      "container": "sentinelai-api-1",
+      "cpu": "0.08%",
+      "memory": "156.4MiB / 768MiB"
+    },
+    {
+      "container": "sentinelai-ingest-1",
+      "cpu": "9.84%",
+      "memory": "79.46MiB / 512MiB"
+    },
+    {
+      "container": "sentinelai-worker-pipeline-1",
+      "cpu": "0.37%",
+      "memory": "151.1MiB / 1.25GiB"
+    },
+    {
+      "container": "sentinelai-dashboard-1",
+      "cpu": "0.00%",
+      "memory": "12.48MiB / 96MiB"
+    },
+    {
+      "container": "sentinelai-redis-1",
+      "cpu": "1.43%",
+      "memory": "9.793MiB / 192MiB"
+    },
+    {
+      "container": "sentinelai-postgres-1",
+      "cpu": "117.21%",
+      "memory": "431.3MiB / 1.5GiB"
+    },
+    {
+      "container": "sentinelai-kafka-1",
+      "cpu": "5.94%",
+      "memory": "299.8MiB / 1GiB"
+    },
+    {
+      "container": "sentinelai-mailpit-1",
+      "cpu": "0.00%",
+      "memory": "34.57MiB / 96MiB"
+    }
+  ],
+  "api_latency": {
+    "overview": {
+      "p50_ms": 11.48,
+      "p95_ms": 16.71
+    },
+    "services": {
+      "p50_ms": 8.14,
+      "p95_ms": 9.62
+    },
+    "graph": {
+      "p50_ms": 8.87,
+      "p95_ms": 10.69
+    },
+    "logs_search": {
+      "p50_ms": 11.25,
+      "p95_ms": 13.0
+    },
+    "traces_list": {
+      "p50_ms": 9.88,
+      "p95_ms": 12.67
+    },
+    "metric_query": {
+      "p50_ms": 6.66,
+      "p95_ms": 8.35
+    },
+    "incidents": {
+      "p50_ms": 6.85,
+      "p95_ms": 8.49
+    }
+  }
+}
